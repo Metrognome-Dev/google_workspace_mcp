@@ -7,8 +7,9 @@ renames, shares/permission changes, comments, edits, deletions, and
 restorations — things ``revisions.list`` cannot see.
 
 Actor resource names returned by the API (e.g. ``people/1234567890``) are
-resolved to email addresses + display names via a single batched People API
-call using the Workspace ``directory.readonly`` scope, so audit output is
+resolved to email addresses + display names by enumerating the caller's
+Workspace domain via ``people.listDirectoryPeople`` (one paginated call per
+query) using the ``directory.readonly`` scope, so audit output is
 human-readable.
 
 Docs: https://developers.google.com/workspace/drive/activity/v2/reference/rest/v2/activity/query
@@ -26,10 +27,6 @@ from core.server import server
 from core.utils import handle_http_errors
 
 logger = logging.getLogger(__name__)
-
-# People API getBatchGet caps resourceNames at 50 per request.
-PEOPLE_BATCH_GET_LIMIT = 50
-
 
 def _to_item_resource(value: Optional[str]) -> Optional[str]:
     """Normalize a bare Drive file/folder ID into ``items/{id}`` form.
@@ -66,78 +63,77 @@ def _collect_actor_person_names(activities: List[Dict[str, Any]]) -> Set[str]:
     return found
 
 
-async def _resolve_person_directory(
-    people_service, person_names: Set[str]
-) -> Dict[str, str]:
-    """Return ``{ 'people/{id}': 'email (Display Name)' }``.
+async def _build_domain_directory(people_service) -> Dict[str, str]:
+    """List the caller's Workspace domain and build a ``resourceName → label`` map.
 
-    Failures (missing scope, deleted user, API error) are swallowed per-batch —
-    activity audit shouldn't fail just because one actor is unresolvable.
+    Uses ``people.listDirectoryPeople`` with ``DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE``
+    — the documented way to enumerate domain user profiles with the
+    ``directory.readonly`` scope. ``getBatchGet`` is the wrong endpoint here:
+    it can only return profile data for the authenticated user, not coworkers.
+
+    Returns an empty map (no error) if the call fails, so audit output never
+    blocks on resolution issues.
     """
     out: Dict[str, str] = {}
-    if not person_names:
-        logger.info("[resolve_actors] no actor IDs to resolve")
-        return out
-
-    names = list(person_names)
-    logger.info(f"[resolve_actors] resolving {len(names)} actor IDs")
-    for offset in range(0, len(names), PEOPLE_BATCH_GET_LIMIT):
-        batch = names[offset : offset + PEOPLE_BATCH_GET_LIMIT]
+    page_token: Optional[str] = None
+    pages = 0
+    while True:
         try:
             response = await asyncio.to_thread(
                 people_service.people()
-                .getBatchGet(
-                    resourceNames=batch,
-                    personFields="names,emailAddresses",
-                    sources=[
-                        "READ_SOURCE_TYPE_DOMAIN_CONTACT",
-                        "READ_SOURCE_TYPE_PROFILE",
-                        "READ_SOURCE_TYPE_CONTACT",
-                    ],
+                .listDirectoryPeople(
+                    readMask="names,emailAddresses",
+                    sources=["DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE"],
+                    pageSize=1000,
+                    pageToken=page_token,
                 )
                 .execute
             )
         except HttpError as exc:
             logger.warning(
-                f"[resolve_actors] People batchGet HttpError for {len(batch)} actors: "
+                f"[resolve_actors] listDirectoryPeople HttpError: "
                 f"status={exc.resp.status if hasattr(exc, 'resp') else '?'} "
                 f"reason={exc._get_reason() if hasattr(exc, '_get_reason') else exc}"
             )
-            continue
+            return out
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                f"[resolve_actors] People batchGet failed ({type(exc).__name__}) "
-                f"for {len(batch)} actors: {exc}"
+                f"[resolve_actors] listDirectoryPeople failed "
+                f"({type(exc).__name__}): {exc}"
             )
-            continue
+            return out
 
-        records = response.get("responses", [])
-        logger.info(
-            f"[resolve_actors] batch returned {len(records)} records "
-            f"for {len(batch)} requested"
-        )
-        for record in records:
-            rn = record.get("requestedResourceName")
-            status = record.get("httpStatusCode")
-            person = record.get("person") or {}
+        people = response.get("people", []) or []
+        for person in people:
+            rn = person.get("resourceName")
             emails = person.get("emailAddresses") or []
             names_arr = person.get("names") or []
             email = emails[0].get("value") if emails else None
             display = names_arr[0].get("displayName") if names_arr else None
-            if not (email or display):
-                logger.info(
-                    f"[resolve_actors] {rn} unresolved: status={status} "
-                    f"keys={list(record.keys())} "
-                    f"person_keys={list(person.keys())}"
-                )
             if rn and email and display:
                 out[rn] = f"{email} ({display})"
             elif rn and email:
                 out[rn] = email
             elif rn and display:
                 out[rn] = display
-    logger.info(f"[resolve_actors] resolved {len(out)}/{len(names)} actors")
+
+        pages += 1
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    logger.info(
+        f"[resolve_actors] indexed {len(out)} directory profiles across {pages} page(s)"
+    )
     return out
+
+
+# Kept for backwards-compatibility tests; just delegates to the directory listing.
+async def _resolve_person_directory(
+    people_service, person_names: Set[str]
+) -> Dict[str, str]:
+    if not person_names:
+        return {}
+    return await _build_domain_directory(people_service)
 
 
 def _format_actor(actor: Dict[str, Any], directory: Dict[str, str]) -> str:
@@ -403,8 +399,9 @@ async def query_drive_activity(
     if not activities:
         return "No activity found for the requested scope/filter."
 
-    directory = await _resolve_person_directory(
-        people_service, _collect_actor_person_names(activities)
+    person_names = _collect_actor_person_names(activities)
+    directory: Dict[str, str] = (
+        await _build_domain_directory(people_service) if person_names else {}
     )
 
     scope_label = (
