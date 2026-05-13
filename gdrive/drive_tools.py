@@ -54,6 +54,9 @@ from gdrive.drive_helpers import (
     validate_share_type,
 )
 
+# Side-import: registers Drive Activity API tools alongside Drive tools.
+from gdrive import drive_activity_tools  # noqa: F401  (import for side effects)
+
 logger = logging.getLogger(__name__)
 
 DOWNLOAD_CHUNK_SIZE_BYTES = 256 * 1024  # 256 KB
@@ -2523,3 +2526,86 @@ async def set_drive_file_permissions(
     output_parts.extend(["", f"View link: {file_metadata.get('webViewLink', 'N/A')}"])
 
     return "\n".join(output_parts)
+
+
+@server.tool(
+    title="List Drive File Revisions",
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
+@handle_http_errors(
+    "list_drive_revisions", is_read_only=True, service_type="drive"
+)
+@require_google_service("drive", "drive_read")
+async def list_drive_revisions(
+    service,
+    user_google_email: str,
+    file_id: str,
+    page_size: int = 100,
+    page_token: Optional[str] = None,
+) -> str:
+    """
+    Lists the revision history for a Google Drive file (revisions.list).
+
+    Works for Google-native types (Docs, Sheets, Slides) and for binary files
+    uploaded with version history. Each revision includes its id, modifiedTime,
+    and the modifying user when available.
+
+    Args:
+        user_google_email (str): The user's Google email address. Required.
+        file_id (str): The Drive file ID whose revision history to list.
+        page_size (int): Max revisions per page (1-1000). Defaults to 100.
+        page_token (Optional[str]): Token from a prior response's nextPageToken.
+
+    Returns:
+        str: Formatted list of revisions and a nextPageToken line when more remain.
+    """
+    logger.info(
+        f"[list_drive_revisions] file={file_id} user={user_google_email} page_size={page_size}"
+    )
+
+    resolved_file_id, _ = await resolve_drive_item(service, file_id)
+    file_id = resolved_file_id
+
+    list_params: Dict[str, Any] = {
+        "fileId": file_id,
+        "pageSize": max(1, min(page_size, 1000)),
+        "fields": (
+            "nextPageToken, revisions(id, mimeType, modifiedTime, "
+            "keepForever, originalFilename, size, "
+            "lastModifyingUser(displayName, emailAddress))"
+        ),
+    }
+    if page_token:
+        list_params["pageToken"] = page_token
+
+    results = await asyncio.to_thread(
+        service.revisions().list(**list_params).execute
+    )
+    revisions = results.get("revisions", [])
+    if not revisions:
+        return f"No revisions found for file {file_id}."
+
+    lines = [f"Found {len(revisions)} revisions for file {file_id}:"]
+    for rev in revisions:
+        user = rev.get("lastModifyingUser") or {}
+        user_str = ""
+        if user:
+            user_str = (
+                f" by {user.get('displayName', 'Unknown')}"
+                f" <{user.get('emailAddress', 'unknown')}>"
+            )
+        size_str = f", size={rev['size']}" if "size" in rev else ""
+        keep = " [keepForever]" if rev.get("keepForever") else ""
+        lines.append(
+            f"- {rev.get('modifiedTime', 'N/A')} (id={rev.get('id')}{size_str}){user_str}{keep}"
+        )
+
+    next_token = results.get("nextPageToken")
+    if next_token:
+        lines.append(f"nextPageToken: {next_token}")
+    return "\n".join(lines)

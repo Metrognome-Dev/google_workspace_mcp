@@ -38,6 +38,8 @@ drive:
   complete:
     - get_drive_file_permissions
     - check_drive_file_public_access
+    - list_drive_revisions
+    - query_drive_activity
 
 calendar:
   core:
