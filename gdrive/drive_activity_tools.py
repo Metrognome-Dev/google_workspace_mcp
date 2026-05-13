@@ -89,6 +89,11 @@ async def _resolve_person_directory(
                 .getBatchGet(
                     resourceNames=batch,
                     personFields="names,emailAddresses",
+                    sources=[
+                        "READ_SOURCE_TYPE_DOMAIN_CONTACT",
+                        "READ_SOURCE_TYPE_PROFILE",
+                        "READ_SOURCE_TYPE_CONTACT",
+                    ],
                 )
                 .execute
             )
