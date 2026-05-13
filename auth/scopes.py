@@ -30,6 +30,10 @@ DRIVE_ACTIVITY_READONLY_SCOPE = (
     "https://www.googleapis.com/auth/drive.activity.readonly"
 )
 
+# Workspace directory lookup scope (used to resolve People API resource names
+# returned by Drive Activity into human-readable email/displayName).
+DIRECTORY_READONLY_SCOPE = "https://www.googleapis.com/auth/directory.readonly"
+
 # Google Docs scopes
 DOCS_READONLY_SCOPE = "https://www.googleapis.com/auth/documents.readonly"
 DOCS_WRITE_SCOPE = "https://www.googleapis.com/auth/documents"
@@ -158,6 +162,7 @@ DRIVE_SCOPES = [
     DRIVE_READONLY_SCOPE,
     DRIVE_FILE_SCOPE,
     DRIVE_ACTIVITY_READONLY_SCOPE,
+    DIRECTORY_READONLY_SCOPE,
 ]
 
 GMAIL_SCOPES = [
@@ -223,7 +228,11 @@ TOOL_SCOPES_MAP = {
 # Tool-to-read-only-scopes mapping
 TOOL_READONLY_SCOPES_MAP = {
     "gmail": [GMAIL_READONLY_SCOPE],
-    "drive": [DRIVE_READONLY_SCOPE, DRIVE_ACTIVITY_READONLY_SCOPE],
+    "drive": [
+        DRIVE_READONLY_SCOPE,
+        DRIVE_ACTIVITY_READONLY_SCOPE,
+        DIRECTORY_READONLY_SCOPE,
+    ],
     "calendar": [CALENDAR_READONLY_SCOPE],
     "docs": [DOCS_READONLY_SCOPE, DRIVE_READONLY_SCOPE],
     "sheets": [SHEETS_READONLY_SCOPE, DRIVE_READONLY_SCOPE],

@@ -38,6 +38,7 @@ from auth.scopes import (
     DRIVE_READONLY_SCOPE,
     DRIVE_FILE_SCOPE,
     DRIVE_ACTIVITY_READONLY_SCOPE,
+    DIRECTORY_READONLY_SCOPE,
     DOCS_READONLY_SCOPE,
     DOCS_WRITE_SCOPE,
     CALENDAR_SCOPE,
@@ -547,6 +548,7 @@ SCOPE_GROUPS = {
     "drive_read": DRIVE_READONLY_SCOPE,
     "drive_file": DRIVE_FILE_SCOPE,
     "drive_activity_read": DRIVE_ACTIVITY_READONLY_SCOPE,
+    "directory_read": DIRECTORY_READONLY_SCOPE,
     # Docs scopes
     "docs_read": DOCS_READONLY_SCOPE,
     "docs_write": DOCS_WRITE_SCOPE,
