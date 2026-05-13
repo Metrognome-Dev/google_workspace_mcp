@@ -76,9 +76,11 @@ async def _resolve_person_directory(
     """
     out: Dict[str, str] = {}
     if not person_names:
+        logger.info("[resolve_actors] no actor IDs to resolve")
         return out
 
     names = list(person_names)
+    logger.info(f"[resolve_actors] resolving {len(names)} actor IDs")
     for offset in range(0, len(names), PEOPLE_BATCH_GET_LIMIT):
         batch = names[offset : offset + PEOPLE_BATCH_GET_LIMIT]
         try:
@@ -92,23 +94,44 @@ async def _resolve_person_directory(
             )
         except HttpError as exc:
             logger.warning(
-                f"[query_drive_activity] People batchGet failed for {len(batch)} actors: {exc}"
+                f"[resolve_actors] People batchGet HttpError for {len(batch)} actors: "
+                f"status={exc.resp.status if hasattr(exc, 'resp') else '?'} "
+                f"reason={exc._get_reason() if hasattr(exc, '_get_reason') else exc}"
+            )
+            continue
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                f"[resolve_actors] People batchGet failed ({type(exc).__name__}) "
+                f"for {len(batch)} actors: {exc}"
             )
             continue
 
-        for record in response.get("responses", []):
+        records = response.get("responses", [])
+        logger.info(
+            f"[resolve_actors] batch returned {len(records)} records "
+            f"for {len(batch)} requested"
+        )
+        for record in records:
             rn = record.get("requestedResourceName")
+            status = record.get("httpStatusCode")
             person = record.get("person") or {}
             emails = person.get("emailAddresses") or []
             names_arr = person.get("names") or []
             email = emails[0].get("value") if emails else None
             display = names_arr[0].get("displayName") if names_arr else None
+            if not (email or display):
+                logger.info(
+                    f"[resolve_actors] {rn} unresolved: status={status} "
+                    f"keys={list(record.keys())} "
+                    f"person_keys={list(person.keys())}"
+                )
             if rn and email and display:
                 out[rn] = f"{email} ({display})"
             elif rn and email:
                 out[rn] = email
             elif rn and display:
                 out[rn] = display
+    logger.info(f"[resolve_actors] resolved {len(out)}/{len(names)} actors")
     return out
 
 
